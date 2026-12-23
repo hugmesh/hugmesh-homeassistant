@@ -26,7 +26,7 @@
 #
 # :X.Y.Z is never overwritten; the floating tags :beta, :X.Y and :latest move.
 # Every tag a run pushes points at one digest, and that digest is signed (cosign
-# keyless) and attested (SLSA build provenance and a CycloneDX SBOM).
+# keyless) and attested (SLSA build provenance and an SPDX SBOM).
 #
 # Every job runs on GitHub-hosted runners. Nothing built on a self-hosted runner
 # may be published, so this workflow never reads RUNS_ON or RUNS_ON_PUBLISH. It
@@ -282,7 +282,7 @@ jobs:
       # --- signed-images-20261021 ---
       # Everything below signs what the step `build` just pushed, by DIGEST, from
       # this GitHub-hosted job: a cosign keyless signature (Sigstore, GitHub OIDC),
-      # a SLSA build-provenance attestation and a CycloneDX SBOM attestation, both
+      # a SLSA build-provenance attestation and an SPDX SBOM attestation, both
       # pushed next to the image. A run that skipped the build (existing release
       # tag) skips all of it.
       - name: Resolve the pushed image name and digest
@@ -345,13 +345,13 @@ jobs:
           subject-digest: ${{ steps.signref.outputs.digest }}
           push-to-registry: true
 
-      - name: Generate a CycloneDX SBOM (SPDX is 21 MB here, over the 16 MB attestation limit) of the pushed digest
+      - name: Generate an SPDX SBOM of the pushed digest
         if: steps.signref.outcome == 'success'
         uses: anchore/sbom-action@v0
         with:
           image: ${{ steps.signref.outputs.repo }}@${{ steps.signref.outputs.digest }}
-          format: cyclonedx-json
-          output-file: ${{ runner.temp }}/sbom.cdx.json
+          format: spdx-json
+          output-file: ${{ runner.temp }}/sbom.spdx.json
           upload-artifact: false
           upload-release-assets: false
 
@@ -361,7 +361,7 @@ jobs:
         with:
           subject-name: ${{ steps.signref.outputs.repo }}
           subject-digest: ${{ steps.signref.outputs.digest }}
-          sbom-path: ${{ runner.temp }}/sbom.cdx.json
+          sbom-path: ${{ runner.temp }}/sbom.spdx.json
           push-to-registry: true
 
       # cosign and the attestations bind to the digest, so they cover every tag
@@ -403,7 +403,7 @@ jobs:
             echo "$REPO_IMAGE@$DIGEST"
             echo "cosign verify $REPO_IMAGE@$DIGEST --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp '^https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/(heads/main|heads/release/[0-9]+[.][0-9]+|tags/v.*)\$'"
             echo "gh attestation verify oci://$REPO_IMAGE@$DIGEST --repo $GITHUB_REPOSITORY"
-            echo "gh attestation verify oci://$REPO_IMAGE@$DIGEST --repo $GITHUB_REPOSITORY --predicate-type https://cyclonedx.org/bom"
+            echo "gh attestation verify oci://$REPO_IMAGE@$DIGEST --repo $GITHUB_REPOSITORY --predicate-type https://spdx.dev/Document/v2.3"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -455,7 +455,7 @@ jobs:
 
           Home Assistant $upstream (the upstream image, pinned at $digest) with the auth_oidc single sign-on component $oidc (MIT) and HugMesh's start-up configuration (Apache-2.0). Home Assistant is not rebuilt or patched.
 
-          Built, signed (cosign keyless) and attested (build provenance + CycloneDX SBOM) by GitHub Actions on a GitHub-hosted runner.
+          Built, signed (cosign keyless) and attested (build provenance + SPDX SBOM) by GitHub Actions on a GitHub-hosted runner.
 
           Verify:
 
