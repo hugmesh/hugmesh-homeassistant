@@ -1,0 +1,55 @@
+# hugmesh-homeassistant on its own: Home Assistant Core with single sign-on, no other HugMesh
+# service needed.
+#
+#   cp .env.example .env              # pick a sign-on mode (or leave SSO off)
+#   docker compose up -d
+#   open http://localhost:8123        # first start: create the owner account
+#
+# Home Assistant discovers devices on the LAN (mDNS, SSDP, DHCP), which only works with host
+# networking, so that is what this file uses. If you do not need discovery, swap `network_mode:
+# host` for `ports: ["8123:8123"]`.
+name: hugmesh-homeassistant
+
+services:
+  homeassistant:
+    image: ${HA_IMAGE:-ghcr.io/hugmesh/hugmesh-homeassistant:beta}
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - config:/config
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      TZ: ${TZ:-UTC}
+      HUGMESH_HA_SSO_MODE: ${HUGMESH_HA_SSO_MODE:-none}
+      HUGMESH_HA_CASDOOR_URL: ${HUGMESH_HA_CASDOOR_URL:-}
+      HUGMESH_HA_OIDC_DISCOVERY_URL: ${HUGMESH_HA_OIDC_DISCOVERY_URL:-}
+      HUGMESH_HA_OIDC_CLIENT_ID: ${HUGMESH_HA_OIDC_CLIENT_ID:-}
+      HUGMESH_HA_OIDC_CLIENT_SECRET: ${HUGMESH_HA_OIDC_CLIENT_SECRET:-}
+      HUGMESH_HA_OIDC_DISPLAY_NAME: ${HUGMESH_HA_OIDC_DISPLAY_NAME:-}
+      HUGMESH_HA_OIDC_ID_TOKEN_SIGNING_ALG: ${HUGMESH_HA_OIDC_ID_TOKEN_SIGNING_ALG:-}
+      HUGMESH_HA_OIDC_GROUPS_SCOPE: ${HUGMESH_HA_OIDC_GROUPS_SCOPE:-}
+      HUGMESH_HA_OIDC_ADDITIONAL_SCOPES: ${HUGMESH_HA_OIDC_ADDITIONAL_SCOPES:-}
+      HUGMESH_HA_OIDC_CLAIM_USERNAME: ${HUGMESH_HA_OIDC_CLAIM_USERNAME:-}
+      HUGMESH_HA_OIDC_CLAIM_DISPLAY_NAME: ${HUGMESH_HA_OIDC_CLAIM_DISPLAY_NAME:-}
+      HUGMESH_HA_OIDC_CLAIM_GROUPS: ${HUGMESH_HA_OIDC_CLAIM_GROUPS:-}
+      HUGMESH_HA_OIDC_ROLE_ADMIN: ${HUGMESH_HA_OIDC_ROLE_ADMIN:-}
+      HUGMESH_HA_OIDC_ROLE_USER: ${HUGMESH_HA_OIDC_ROLE_USER:-}
+      HUGMESH_HA_OIDC_ROLE_READ_ONLY: ${HUGMESH_HA_OIDC_ROLE_READ_ONLY:-}
+      HUGMESH_HA_OIDC_AUTOMATIC_USER_LINKING: ${HUGMESH_HA_OIDC_AUTOMATIC_USER_LINKING:-}
+      HUGMESH_HA_OIDC_REQUIRE_EXISTING_USER: ${HUGMESH_HA_OIDC_REQUIRE_EXISTING_USER:-}
+      HUGMESH_HA_OIDC_AUTOMATIC_PERSON_CREATION: ${HUGMESH_HA_OIDC_AUTOMATIC_PERSON_CREATION:-}
+      HUGMESH_HA_OIDC_DISABLE_PKCE: ${HUGMESH_HA_OIDC_DISABLE_PKCE:-}
+      HUGMESH_HA_OIDC_INCLUDE_GROUPS_SCOPE: ${HUGMESH_HA_OIDC_INCLUDE_GROUPS_SCOPE:-}
+      HUGMESH_HA_OIDC_FORCE_HTTPS: ${HUGMESH_HA_OIDC_FORCE_HTTPS:-}
+      HUGMESH_HA_OIDC_DEFAULT_REDIRECT: ${HUGMESH_HA_OIDC_DEFAULT_REDIRECT:-}
+      HUGMESH_HA_OIDC_TLS_VERIFY: ${HUGMESH_HA_OIDC_TLS_VERIFY:-}
+      HUGMESH_HA_TRUSTED_PROXIES: ${HUGMESH_HA_TRUSTED_PROXIES:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8123/manifest.json || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+volumes:
+  config:

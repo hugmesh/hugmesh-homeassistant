@@ -1,0 +1,77 @@
+# hugmesh-homeassistant as a Tor ONION SERVICE ONLY: Home Assistant reachable at an address this stack
+# mints for itself (a v3 .onion) and nowhere else. Nothing is published on the host and the Home Assistant
+# network has no route to the internet.
+#
+#   docker compose -f docker-compose.onion.yml up -d
+#   ./onion-address.sh                # prints http://<56 characters>.onion  (open it in Tor Browser)
+#
+# How it works: the `tor` service creates the onion key on first start (kept in the `tor-private` volume, so
+# the address survives restarts and upgrades; DELETE that volume and you get a new address). Back up
+# `tor-private`: it IS the address.
+#
+# Limits, deliberately: single sign-on is OFF here (an identity provider is an internet host, and this
+# network cannot reach one), so people use Home Assistant's own accounts. Cloud integrations and anything
+# else that needs the internet will not work; local devices on the LAN do not either, because the network
+# is isolated. It is a private instance for the people who have its address.
+name: hugmesh-homeassistant-onion
+
+services:
+  # volumes are created root-owned; hand the two the onion image writes to uid 1000
+  onion-perms:
+    build: {context: ../onion}
+    user: "0:0"
+    entrypoint: ["sh", "-c", "chown 1000:1000 /var/lib/tor-hs /onion-public && chmod 0700 /var/lib/tor-hs && chmod 0755 /onion-public"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    network_mode: none
+    volumes:
+      - tor-private:/var/lib/tor-hs
+      - onion-public:/onion-public
+
+  tor:
+    build: {context: ../onion}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # on the internal network (to reach Home Assistant) AND on the one network that has a route out (to reach Tor)
+    networks: [backend, egress]
+    environment:
+      ONION_TARGET: homeassistant:8123
+    volumes:
+      - tor-private:/var/lib/tor-hs
+      - onion-public:/onion-public
+    depends_on:
+      onion-perms: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /onion-public/hostname"]
+      interval: 3s
+      timeout: 2s
+      retries: 60
+
+  # No `ports:` anywhere in this file: the only way in is the onion service.
+  homeassistant:
+    image: ${HA_IMAGE:-ghcr.io/hugmesh/hugmesh-homeassistant:beta}
+    # no cap_drop: Home Assistant's s6 init needs its default capabilities; the network is what isolates it
+    restart: unless-stopped
+    networks: [backend]
+    volumes:
+      - config:/config
+    environment:
+      TZ: ${TZ:-UTC}
+      HUGMESH_HA_SSO_MODE: none
+    depends_on:
+      tor: {condition: service_healthy}
+
+networks:
+  # no route off the host: Home Assistant cannot reach the internet, and nothing outside can reach it
+  backend:
+    internal: true
+  # the one network with a route out, joined only by tor
+  egress: {}
+
+volumes:
+  config:
+  tor-private:
+  onion-public:
