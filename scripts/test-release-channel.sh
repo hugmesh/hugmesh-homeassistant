@@ -582,11 +582,31 @@ case "$step_rc:$step_out" in
   *) bad "overwrite guard on a published stable: rc=$step_rc: $step_out" ;;
 esac
 run_step "$work/exists.sh" 0.4.1 refs/tags/${P}0.4.1 "$r41" GITHUB_EVENT_NAME=workflow_dispatch
-if [ "$step_rc" = 0 ] && [ "$(skip_out)" = true ]; then
-  ok "overwrite guard: a dispatch re-run of a published version skips the build"
-else
-  bad "overwrite guard on a dispatch re-run: rc=$step_rc skip=$(skip_out): $step_out"
-fi
+case "$step_rc:$step_out" in
+  1:*"$image:0.4.1 already exists, published from a different build"*) ok "overwrite guard: a dispatch on a version published by another build is refused" ;;
+  *) bad "overwrite guard on a dispatch over another build: rc=$step_rc skip=$(skip_out): $step_out" ;;
+esac
+# A re-run after a failed signing step: :X.Y.Z is this commit's build (the same
+# manifest as :sha-<12>). The push is skipped and the digest handed on for signing,
+# whether the re-run is "Re-run failed jobs" or a dispatch on the tag.
+cp "$reg/manifests/0.4.1" "$reg/manifests/sha-$(s12 "$r41")"
+want_hash="$(sha256sum "$reg/manifests/0.4.1")"
+want="sha256:${want_hash%% *}"
+for ev in push workflow_dispatch; do
+  run_step "$work/exists.sh" 0.4.1 refs/tags/${P}0.4.1 "$r41" SHA12="$(s12 "$r41")" GITHUB_EVENT_NAME=$ev
+  if [ "$step_rc" = 0 ] && [ "$(skip_out)" = true ] && grep -Fx "digest=$want" "$work/gho" >/dev/null; then
+    ok "overwrite guard ($ev): a version published from this commit is skipped and its digest handed on"
+  else
+    bad "overwrite guard ($ev) on a same-commit re-run: rc=$step_rc: $step_out / $(cat "$work/gho")"
+  fi
+done
+printf 'a different build' >"$reg/manifests/sha-$(s12 "$r41")"
+run_step "$work/exists.sh" 0.4.1 refs/tags/${P}0.4.1 "$r41" SHA12="$(s12 "$r41")" GITHUB_EVENT_NAME=workflow_dispatch
+case "$step_rc:$step_out" in
+  1:*"published from a different build"*) ok "overwrite guard: :sha-<12> naming another manifest is refused" ;;
+  *) bad "overwrite guard with a different :sha manifest: rc=$step_rc: $step_out" ;;
+esac
+rm -f "$reg/manifests/sha-$(s12 "$r41")"
 printf 'published' >"$reg/manifests/0.5.0-beta.1"
 run_step "$work/exists.sh" 0.5.0-beta.1 refs/tags/${P}0.5.0-beta.1 "$m6"
 case "$step_rc:$step_out" in
@@ -652,6 +672,30 @@ expect_signref "main push is signed" 0 0.5.0-beta.1 false "main sha-abc"
 expect_signref "beta with :latest is refused" 1 0.5.0-beta.1 true "0.5.0-beta.1 latest sha-abc"
 expect_signref "older-line patch with :latest is refused" 1 0.3.2 false "0.3.2 latest sha-abc"
 expect_signref "empty VERSION with :latest is refused" 1 "" true "0.4.1 latest sha-abc"
+signref_skip() { # signref_skip VERSION MOVE_LATEST "computed tags" DIGEST -> rc
+  local expected t
+  expected=""
+  for t in $3; do expected="$expected$image:$t"$'\n'; done
+  : >"$work/gho"
+  VERSION="$1" MOVE_LATEST="$2" EXPECTED_TAGS="$expected" GITHUB_OUTPUT="$work/gho" \
+    SKIP=true PUBLISHED_DIGEST="$4" REGISTRY="$registry" IMAGE_NAME="$image_name" METADATA="" DIGEST="" \
+    python3 "$work/signref.py" >/dev/null 2>&1
+}
+good_digest="sha256:$(printf '%064d' 7)"
+rc=0; signref_skip 0.4.1 true "0.4.1 0.4 latest sha-abc" "$good_digest" || rc=$?
+if [ "$rc" = 0 ] && grep -Fx "digest=$good_digest" "$work/gho" >/dev/null && grep -Fx "repo=$image" "$work/gho" >/dev/null; then
+  ok "signref: a skipped push signs the published digest under the computed tags"
+else
+  bad "signref on a skipped push: rc=$rc: $(cat "$work/gho")"
+fi
+rc=0; signref_skip 0.4.1 true "0.4.1 0.4 latest sha-abc" "" || rc=$?
+if [ "$rc" != 0 ]; then ok "signref: a skipped push with no digest is refused"; else bad "signref accepted an empty published digest"; fi
+rc=0; signref_skip 0.4.1 true "0.4.1 0.4 latest sha-abc" "sha256:xyz" || rc=$?
+if [ "$rc" != 0 ]; then ok "signref: a skipped push with a malformed digest is refused"; else bad "signref accepted a malformed digest"; fi
+rc=0; signref_skip 0.5.0-beta.1 false "0.5.0-beta.1 latest sha-abc" "$good_digest" || rc=$?
+if [ "$rc" != 0 ]; then ok "signref: a skipped push cannot sign a beta under latest"; else bad "signref let a beta take latest on a skipped push"; fi
+rc=0; signref_skip 0.4.1 true "" "$good_digest" || rc=$?
+if [ "$rc" != 0 ]; then ok "signref: a skipped push with no computed tags signs nothing"; else bad "signref signed with no computed tags"; fi
 expect_signref "pushed tags differing from the computed tags are refused" 1 0.4.1 true \
   "0.4.1 0.4 latest sha-abc" "0.4.1 sha-abc"
 
@@ -690,6 +734,12 @@ lacks "no GitHub release of this image is marked Latest" "args+=(--latest)"
 has "the job summary names release/X.Y runs in the signing identity" "refs/(heads/main|heads/release/[0-9]+[.][0-9]+|tags/${P}.*)"
 lacks "no pull_request trigger" "pull_request:"
 lacks "no unconditional :latest refusal left" 'if "latest" in tags:'
+has "signref also runs when the push was skipped" "if: steps.build.outcome == 'success' || steps.exists.outputs.skip == 'true'"
+has "signref gets the published digest from the overwrite guard" 'PUBLISHED_DIGEST: ${{ steps.exists.outputs.digest }}'
+has "the overwrite guard hands on the digest it measured" 'echo "digest=sha256:$published" >> "$GITHUB_OUTPUT"'
+lacks "a dispatch on a published tag no longer skips signing" 'not rebuilding it (re-run of an existing release)'
+lacks "no job continues on error" "continue-on-error"
+lacks "no job runs after a failure" "always()"
 
 # The tags are decided after the build and right before the push. The two later
 # jobs need the script and its history, so both check out with full history.
